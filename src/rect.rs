@@ -1,7 +1,7 @@
 use crate::vec::Vec2;
 
 
-#[derive(Clone, Copy)]
+#[derive(Debug, Clone, Copy)]
 pub struct Rect {
     pub x0: f32,
     pub y0: f32,
@@ -15,7 +15,12 @@ impl Rect {
     }
 
     pub fn from_points(p0: Vec2, p1: Vec2) -> Rect {
-        Rect { x0: p0.x, y0: p0.y, x1: p1.x, y1: p1.y }
+        Rect::new(p0.x, p0.y, p1.x, p1.y).abs()
+    }
+ 
+    pub fn abs(&self) -> Rect {
+        let Rect { x0, y0, x1, y1 } = *self;
+        Rect::new(x0.min(x1), y0.min(y1), x0.max(x1), y0.max(y1))
     }
 
     pub fn width(self) -> f32 {
@@ -26,16 +31,13 @@ impl Rect {
         self.y1 - self.y0
     }
 
-    pub fn inflate(self, dx: f32, dy: f32) -> Rect {
-        let dx2 = dx * 0.5;
-        let dy2 = dy * 0.5;
-
-        Rect {
-            x0: self.x0 - dx2,
-            y0: self.y0 - dy2,
-            x1: self.x1 + dx2,
-            y1: self.y1 + dy2
-        }
+    pub fn inflate(&self, width: f32, height: f32) -> Rect {
+        Rect::new(
+            self.x0 - width,
+            self.y0 - height,
+            self.x1 + width,
+            self.y1 + height,
+        )
     }
 
     pub fn union_pt(self, p: Vec2) -> Rect {
