@@ -1,3 +1,5 @@
+use polycool::Poly;
+
 use crate::{path::{Cubic, Path}, vec::Vec2};
 
 
@@ -34,9 +36,19 @@ struct OffsetCubic {
     orig: Cubic,
     approx: Cubic,
     offset: f32, 
-    coeffs: [f32; 7],
-    deriv1_coeffs: [f32; 6],
-    deriv2_coeffs: [f32; 5],
+    poly: Poly<7>,
+}
+
+fn make_poly([b0, b1, b2, b3, b4, b5, b6]: [f32; 7]) -> Poly<7> {
+    Poly::new([
+        b0 as f64,
+        6.0 * (b1 - b0) as f64,
+        15.0 * (b0 - 2.0 * b1 + b2) as f64,
+        20.0 * (-b0 + 3.0 * b1 - 3.0 * b2 + b3) as f64,
+        15.0 * (b0 - 4.0 * b1 + 6.0 * b2 - 4.0 * b3 + b4) as f64,
+        6.0 * (-b0 + 5.0 * b1 - 10.0 * b2 + 10.0 * b3 - 5.0 * b4 + b5) as f64,
+        (b0 - 6.0 * b1 + 15.0 * b2 - 20.0 * b3 + 15.0 * b4 - 6.0 * b5 + b6) as f64
+    ])
 }
 
 impl OffsetCubic {
@@ -46,7 +58,7 @@ impl OffsetCubic {
         (point, deriv)
     }
 
-    fn form_cubic_and_offset(cubic: Cubic, offset: f32) -> Option<Self> {
+    fn from_cubic_and_offset(cubic: Cubic, offset: f32) -> Option<Self> {
         // TODO: Potentially do more on numerical hardening instead of exiting out
         let ((tan0, tan1), (curv0, curv1)) = get_cubic_data(&cubic)?;
         let (p0, v0) = Self::eval_curve_and_derivative(offset, cubic.p0, tan0, curv0);
@@ -74,129 +86,28 @@ impl OffsetCubic {
             x3.sq() + y3.sq(),
         ];
  
-        let deriv1_coeffs = [
-            coeffs[1] - coeffs[0],
-            coeffs[2] - coeffs[1],
-            coeffs[3] - coeffs[2],
-            coeffs[4] - coeffs[3],
-            coeffs[5] - coeffs[4],
-            coeffs[6] - coeffs[5]
-        ];
-
-        let deriv2_coeffs = [
-            deriv1_coeffs[1] - deriv1_coeffs[0],
-            deriv1_coeffs[2] - deriv1_coeffs[1],
-            deriv1_coeffs[3] - deriv1_coeffs[2],
-            deriv1_coeffs[4] - deriv1_coeffs[3],
-            deriv1_coeffs[5] - deriv1_coeffs[4],
-        ];
-
-
         Some(Self {
             orig: cubic,
             approx: hermite.as_cubic(),
             offset,
-            coeffs,
-            deriv1_coeffs,
-            deriv2_coeffs
+            poly: make_poly(coeffs),
         })
     }
 
-    fn eval(&self, t: f32) -> f32 {
-        let u = 1.0 - t;
-        let tt = t.sq();
-        let uu = u.sq();
-
-        let b0 = uu*uu*uu;
-        let b1 = 6.0*uu*uu*u*t;
-        let b2 = 15.0*uu*uu*tt;
-        let b3 = 20.0*uu*u*tt*t;
-        let b4 = 15.0*uu*tt*tt;
-        let b5 = 6.0*u*tt*tt*t;
-        let b6 = tt*tt*tt;
-
-        b0 * self.coeffs[0]
-            + b1 * self.coeffs[1]
-            + b2 * self.coeffs[2]
-            + b3 * self.coeffs[3]
-            + b4 * self.coeffs[4]
-            + b5 * self.coeffs[5]
-            + b6 * self.coeffs[6]
-    }
-
-    fn eval_deriv1(&self, t: f32) -> f32 {
-        let u = 1.0 - t;
-        let tt = t.sq();
-        let uu = u.sq();
-
-        let b0 = uu*uu*u;
-        let b1 = 5.0*uu*uu*t;
-        let b2 = 10.0*uu*u*tt;
-        let b3 = 10.0*uu*t*tt;
-        let b4 = 5.0*u*tt*tt;
-        let b5 = tt*tt*t;
-
-        6.0 * (
-            b0 * self.deriv1_coeffs[0]
-            + b1 * self.deriv1_coeffs[1]
-            + b2 * self.deriv1_coeffs[2]
-            + b3 * self.deriv1_coeffs[3]
-            + b4 * self.deriv1_coeffs[4]
-            + b5 * self.deriv1_coeffs[5]
-        )
-    }
-
-    fn eval_deriv2(&self, t: f32) -> f32 {
-        let u = 1.0 - t;
-        let tt = t.sq();
-        let uu = u.sq();
-
-        let b0 = uu*uu;
-        let b1 = 4.0*uu*u*t;
-        let b2 = 6.0*uu*tt;
-        let b3 = 4.0*u*t*tt;
-        let b4 = tt*tt;
-
-        6.0 * 5.0 * (
-            b0 * self.deriv2_coeffs[0]
-            + b1 * self.deriv2_coeffs[1]
-            + b2 * self.deriv2_coeffs[2]
-            + b3 * self.deriv2_coeffs[3]
-            + b4 * self.deriv2_coeffs[4]
-        )
-    }
-
     fn eval_error(&self, t: f32) -> f32 {
-        (self.eval(t).abs() - self.offset.sq()).abs()
+        (self.poly.eval(t as f64).abs() as f32 - self.offset.sq()).abs()
     }
 
-    fn compute_max_error(&self) -> Option<(f32, f32)> {
-        const N_SAMPLES: usize = 51;
-        let mut samples: [f32; N_SAMPLES] = [0.0; N_SAMPLES];
-        let dt = 1.0 / (N_SAMPLES - 1) as f32;
-        for i in 0..N_SAMPLES {
-            samples[i] = self.eval_deriv1(dt * i as f32);
-        }
-    
+    fn compute_max_error2(&self) -> Option<(f32, f32)> {
+        const EPSILON: f64 = 1e-3;
+        let troots = self.poly.deriv().roots_between(0.0, 1.0, EPSILON);
 
-        let mut i = 0;
-        let mut x0s = vec![];
-        while i < N_SAMPLES - 1 {
-            let s0 = samples[i];
-            let s1 = samples[i + 1];
-            if s0 * s1 <= 0.0 {
-                let t0 = i as f32 * dt;
-                x0s.push(t0 + dt*0.5);
-            }
-            i += 1;
-        }
 
-        if x0s.is_empty() { return None; }
+        if troots.is_empty() { return None; }
 
         let mut local_max_err = (-1.0, 0.0);
-        for x0 in x0s {
-            let t_max = self.solve_newton(x0);
-            let max = (t_max, self.eval_error(t_max));
+        for troot in troots {
+            let max = (troot as f32, self.eval_error(troot as f32));
 
             if max.1 > local_max_err.1 {
                 local_max_err = max;
@@ -204,33 +115,14 @@ impl OffsetCubic {
         }
 
         Some(local_max_err)
-    }
 
-    fn solve_newton(&self, x0: f32) -> f32 {
-        const EPSILON: f32 = 1e-3;
-        const MAX_ITER: usize = 4;
-
-        let mut x = x0;
-        let mut y;
-        let mut y_dot;
-        let mut i = 0;
-        loop {
-            y = self.eval_deriv1(x);
-            y_dot = self.eval_deriv2(x);
-            x = x - y/y_dot;
-            i += 1;
-
-            if y.abs() < EPSILON || i >= MAX_ITER {
-                return x;
-            }
-        }
     }
 
     fn split(&self, t_subdiv: f32) -> (Option<OffsetCubic>, Option<OffsetCubic>) {
         let (cubic1, cubic2) = self.orig.split_at(t_subdiv);
         // TODO: can probably be optimized by the information we already have
-        let oc1 = Self::form_cubic_and_offset(cubic1, self.offset);
-        let oc2 = Self::form_cubic_and_offset(cubic2, self.offset);
+        let oc1 = Self::from_cubic_and_offset(cubic1, self.offset);
+        let oc2 = Self::from_cubic_and_offset(cubic2, self.offset);
         (oc1, oc2)
     }
 }
@@ -247,7 +139,7 @@ impl<'a> Approx<'a> {
     const MAX_SUBDIV: usize = 10;
 
     fn approx(dest: &'a mut Path, source: Cubic, offset: f32, resulting_scale: f32) -> Result<(), DegenerateCurveError> {
-        let Some(oc) = OffsetCubic::form_cubic_and_offset(source, offset) else {
+        let Some(oc) = OffsetCubic::from_cubic_and_offset(source, offset) else {
             return Err(DegenerateCurveError(()));
         };
         dest.move_to(oc.approx.p0);
@@ -281,7 +173,7 @@ impl<'a> Approx<'a> {
     }
 
     fn get_max_error(&self, oc: &OffsetCubic) -> (f32, f32) {
-        if let Some((t_subdiv, max_err)) = oc.compute_max_error() {
+        if let Some((t_subdiv, max_err)) = oc.compute_max_error2() {
             return (t_subdiv, max_err.sqrt());
         }
         (0.5, oc.eval_error(0.5).sqrt())

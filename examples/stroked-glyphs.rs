@@ -1,9 +1,10 @@
 use std::f32;
+use std::io::Write;
 
 use skrifa::{FontRef, MetadataProvider, instance::Location, outline::{DrawSettings, OutlinePen}, prelude::Size};
 
 use vector_graphics::{
-    affine::Affine, path::{Path, PathElement, transform_path}, stroke::{Join, Stroke, expand_stroke}, vec::Vec2
+    affine::Affine, path::{Path, PathElement, transform_path}, stroke::{Cap, Join, Stroke, expand_stroke}, vec::Vec2
 };
 
 
@@ -77,15 +78,21 @@ const TEXT: &'static str = "Vector Graphics";
 
 fn main() {
     let font = FontRef::new(JBM_REGULAR).unwrap();
-    let stroke = Stroke { width: 10.0, join: Join::Miter { miter_limit: 4.0 } };
+    let stroke = Stroke { width: 15.0, join: Join::Round, end_cap: Cap::Round, start_cap: Cap::Round };
+
+    // M 7 195 C 149 12 56 202 277 236
 
     let mut string = String::new();
-    for path in get_glyphs(TEXT, &font) {
+    let mut path = Path::new();
+    path.move_to(Vec2::new(7., 195.));
+    path.curve_to(Vec2::new(149., 12.), Vec2::new(56., 202.), Vec2::new(277., 236.));
+    // for path in get_glyphs(TEXT, &font) {    
         let stroked = expand_stroke(&path, &stroke, 1.0);
         stroked.as_svg(&mut string).unwrap();
-    }
+    // }
 
     // TOOD: maybe output as svg, not one giant string of svg path commands
-    println!("{string}");
+    let mut outf = std::fs::File::create("stored-glyphs-out.txt").unwrap();
+    outf.write(string.as_bytes()).unwrap();
 }
 
