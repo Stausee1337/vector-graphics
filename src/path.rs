@@ -1,6 +1,8 @@
 use core::fmt;
 
-use crate::{affine::Affine, canvas::Canvas, color::Color, primitives, stroke::{self, Stroke}, vec::Vec2};
+use arrayvec::ArrayVec;
+
+use crate::{affine::Affine, canvas::Canvas, color::Color, primitives, stroke::{self, Stroke}, vec::Vec2, rect::Rect};
 
 #[derive(Debug, Clone, Copy)]
 pub enum PathElement {
@@ -241,6 +243,23 @@ impl Path {
         }
         Ok(())
     }
+
+    pub fn bounding_box(&self) -> Rect {
+        let mut bbox: Option<Rect> = None;
+        for seg in self.segments() {
+            let seg_bb = match seg {
+                PathSegment::Line(s) => s.bounding_box(),
+                PathSegment::Quadratic(s) => s.bounding_box(),
+                PathSegment::Cubic(s) => s.bounding_box(),
+            };
+            if let Some(bb) = bbox {
+                bbox = Some(bb.union(seg_bb));
+            } else {
+                bbox = Some(seg_bb);
+            }
+        }
+        bbox.unwrap_or(Rect::from_points(Vec2::ZERO, Vec2::ZERO))
+    }
 }
 
 #[cfg(debug_assertions)]
@@ -264,6 +283,8 @@ pub struct Line {
     pub p1: Vec2,
 }
 
+const MAX_EXTREMA: usize = 4;
+
 impl Line {
     pub fn new(p0: Vec2, p1: Vec2) -> Self {
         Line { p0, p1 }
@@ -275,6 +296,18 @@ impl Line {
 
     pub fn tangent(&self) -> Vec2 {
         self.p1 - self.p0
+    }
+
+    pub fn extrema(&self) -> ArrayVec<f32, MAX_EXTREMA> {
+        ArrayVec::new()
+    }
+
+    pub fn bounding_box(&self) -> Rect {
+        let mut bbox = Rect::from_points(self.p0, self.p1);
+        for t in self.extrema() {
+            bbox = bbox.union_pt(self.evaluate(t));
+        }
+        bbox
     }
 }
 
@@ -348,6 +381,37 @@ impl Quadratic {
             tan1 = self.p2 - self.p0;
         }
         (tan0, tan1)
+    }
+
+    pub fn extrema(&self) -> ArrayVec<f32, MAX_EXTREMA> {
+        let mut result = ArrayVec::new();
+        let d0 = self.p1 - self.p0;
+        let d1 = self.p2 - self.p1;
+        let dd = d1 - d0;
+        if dd.x != 0.0 {
+            let t = -d0.x / dd.x;
+            if t > 0.0 && t < 1.0 {
+                result.push(t);
+            }
+        }
+        if dd.y != 0.0 {
+            let t = -d0.y / dd.y;
+            if t > 0.0 && t < 1.0 {
+                result.push(t);
+                if result.len() == 2 && result[0] > t {
+                    result.swap(0, 1);
+                }
+            }
+        }
+        result
+    }
+
+    pub fn bounding_box(&self) -> Rect {
+        let mut bbox = Rect::from_points(self.p0, self.p2);
+        for t in self.extrema() {
+            bbox = bbox.union_pt(self.evaluate(t));
+        }
+        bbox
     }
 }
 
@@ -462,6 +526,82 @@ impl Cubic {
         }
         (tan0, tan1)
     }
+
+    pub fn extrema(&self) -> ArrayVec<f32, MAX_EXTREMA> {
+        fn one_coord(result: &mut ArrayVec<f32, MAX_EXTREMA>, d0: f32, d1: f32, d2: f32) {
+            let a = d0 - 2.0 * d1 + d2;
+            let b = 2.0 * (d1 - d0);
+            let c = d0;
+            let roots = solve_quadratic(c, b, a);
+            for &t in &roots {
+                if t > 0.0 && t < 1.0 {
+                    result.push(t);
+                }
+            }
+        }
+        let mut result = ArrayVec::new();
+        let d0 = self.p1 - self.p0;
+        let d1 = self.p2 - self.p1;
+        let d2 = self.p3 - self.p2;
+        one_coord(&mut result, d0.x, d1.x, d2.x);
+        one_coord(&mut result, d0.y, d1.y, d2.y);
+        result.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        result
+    }
+
+    pub fn bounding_box(&self) -> Rect {
+        let mut bbox = Rect::from_points(self.p0, self.p3);
+        for t in self.extrema() {
+            bbox = bbox.union_pt(self.evaluate(t));
+        }
+        bbox
+    }
+}
+
+pub fn solve_quadratic(c0: f32, c1: f32, c2: f32) -> ArrayVec<f32, 2> {
+    let mut result = ArrayVec::new();
+    let sc0 = c0 * c2.recip();
+    let sc1 = c1 * c2.recip();
+    if !sc0.is_finite() || !sc1.is_finite() {
+        // c2 is zero or very small, treat as linear eqn
+        let root = -c0 / c1;
+        if root.is_finite() {
+            result.push(root);
+        } else if c0 == 0.0 && c1 == 0.0 {
+            // Degenerate case
+            result.push(0.0);
+        }
+        return result;
+    }
+    let arg = sc1 * sc1 - 4. * sc0;
+    let root1 = if !arg.is_finite() {
+        // Likely, calculation of sc1 * sc1 overflowed. Find one root
+        // using sc1 x + x² = 0, other root as sc0 / root1.
+        -sc1
+    } else {
+        if arg < 0.0 {
+            return result;
+        } else if arg == 0.0 {
+            result.push(-0.5 * sc1);
+            return result;
+        }
+        // See https://math.stackexchange.com/questions/866331
+        -0.5 * (sc1 + arg.sqrt().copysign(sc1))
+    };
+    let root2 = sc0 / root1;
+    if root2.is_finite() {
+        // Sort just to be friendly and make results deterministic.
+        if root2 > root1 {
+            result.push(root1);
+            result.push(root2);
+        } else {
+            result.push(root2);
+            result.push(root1);
+        }
+    } else {
+        result.push(root1);
+    }
+    result
 }
 
 pub fn transform_path(src: &Path, transform: Affine) -> Path {

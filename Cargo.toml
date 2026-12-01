@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+arrayvec = "0.7.9"
 bytemuck = "1.25.2"
 polycool = "0.4.0"
 

@@ -25,8 +25,8 @@ cargo run --example raster-vectorgraphic
     - [x] Figure out correct, transformed scale for stroking to estimate error tolerance 
           correctly
     - [x] Resort to drawing hairlines instead of filled primitives when stroke width gets small
-    - [ ] Improve quintic root finding in `offset.rs`
-      - [ ] Use recursive approach instead of sampling
+    - [x] Improve quintic root finding in `offset.rs`
+      - [x] Use recursive approach instead of sampling
   - [ ] Rasterization
     - [x] Some correctness and speedup improvements in `primitives.rs`
     - [ ] Evenodd fill rule

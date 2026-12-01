@@ -7,4 +7,5 @@ pub mod path;
 pub mod primitives;
 pub mod stroke;
 pub mod vec;
+pub mod rect;
 
